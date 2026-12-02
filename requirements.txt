@@ -1,0 +1,10 @@
+# Install PyTorch FIRST with CUDA support (see README), then: pip install -r requirements.txt
+numpy
+pandas
+scikit-learn
+matplotlib
+pillow
+opencv-python
+tqdm
+kaggle
+six  # needed by the kaggle CLI but not declared by it

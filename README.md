@@ -1,0 +1,85 @@
+# Distracted Driver Detection (COMP 576)
+
+CNN classifier for the State Farm Distracted Driver dataset, evaluated on drivers the model
+never saw during training, plus a live webcam alert demo.
+
+| File | What it does |
+|---|---|
+| `preprocess.py` | Resizes the 640x480 images once to 320x240 (much faster training) |
+| `make_splits.py` | Builds `splits.csv`: 5 driver-grouped folds + 5 random folds, with leakage checks |
+| `dataset.py` | Class names, transforms (train augmentation / eval), split loading, `Dataset` |
+| `models.py` | `SimpleCNN` baseline (from scratch) and pretrained ResNet-18 |
+| `train.py` | Trains one model on one split/fold, keeps the best-validation-F1 checkpoint |
+| `evaluate.py` | 10-class + binary metrics, tunes the alert threshold on validation, confusion matrix |
+| `demo.py` | Webcam (or video file) demo with smoothing and an audible alert |
+
+## 1. Setup (Windows, NVIDIA GPU)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+pip install -r requirements.txt
+python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+The last line must print `True`. If it prints `False`, update the NVIDIA driver and reinstall torch.
+If `Activate.ps1` is blocked, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once,
+or call `.venv\Scripts\python.exe` directly instead of `python`.
+
+## 2. Get the data (~4 GB)
+
+1. On https://www.kaggle.com/competitions/state-farm-distracted-driver-detection click **Join / I Understand and Accept** on the Rules tab (required before downloading).
+2. Either download the zip from the Data tab in your browser, or use the Kaggle CLI (needs your API token in `%USERPROFILE%\.kaggle\kaggle.json`):
+   ```powershell
+   kaggle competitions download -c state-farm-distracted-driver-detection
+   ```
+3. Unzip into `state-farm/` so you have `state-farm/imgs/train/c0 ... c9/` and `state-farm/driver_imgs_list.csv`.
+
+`imgs/test` has no labels. Ignore it: all train/val/test sets come from `imgs/train`.
+
+## 3. Prepare (once)
+
+```powershell
+python preprocess.py --src state-farm/imgs/train --dst data/train_320
+python make_splits.py --csv state-farm/driver_imgs_list.csv
+```
+
+Commit `splits.csv` so everyone uses identical splits.
+
+## 4. First milestone: the generalization gap
+
+```powershell
+python train.py --model resnet18 --split driver --fold 0
+python train.py --model resnet18 --split random --fold 0
+python evaluate.py --run runs/resnet18_noaug_driver_f0_s0
+python evaluate.py --run runs/resnet18_noaug_random_f0_s0
+```
+
+Compare the two rows in `runs/summary.csv`. The random split will look much better because
+near-identical frames of the same driver land in both train and test.
+
+## 5. Experiment grid
+
+Vary `--model {simple,resnet18}`, `--augment`, `--split {driver,random}`, `--fold 0..4`, `--seed`.
+Run folders are named from the settings, e.g. `runs/simple_aug_driver_f3_s0`.
+
+- Choose models and settings using **validation** results only.
+- For final numbers, run all 5 folds and report mean ± std, then `evaluate.py --run ... --test`.
+
+## 6. Webcam demo
+
+```powershell
+python demo.py --run runs/resnet18_aug_driver_f0_s0          # press q to quit
+python demo.py --run runs/resnet18_aug_driver_f0_s0 --source recording.mp4
+python demo.py                                                # untrained placeholder model
+```
+
+The alert threshold is read from the run's `metrics.json` (run `evaluate.py` first).
+Point the camera at the driver from the side, similar to the dataset's passenger-side view.
+
+## Gotchas
+
+- **No horizontal flips**: flipping turns "texting - right" into "texting - left".
+- **OpenCV frames are BGR**: `demo.py` converts them to RGB before the model sees them.
+- The GTX 1650 has 4 GB of memory: batch size 32 at 224x224 fits. If you get out-of-memory errors, use `--batch-size 16`.

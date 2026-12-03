@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 from sklearn.metrics import f1_score
 from torch.utils.data import DataLoader
+from tqdm import tqdm
 
 from dataset import CLASSES, DriverDataset, eval_transform, load_split, train_transform
 from models import build_model
@@ -40,6 +41,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--label-smoothing", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--amp", action=argparse.BooleanOptionalAction, default=False,
+                    help="fp16 mixed precision. Off by default: about 3x SLOWER on a GTX 1650 "
+                         "(no tensor cores), but usually faster on RTX cards - benchmark before using")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--data", default="data/train_320", help="output folder of preprocess.py")
     ap.add_argument("--splits", default="splits.csv")
@@ -55,14 +59,13 @@ def set_seed(seed: int) -> None:
     torch.cuda.manual_seed_all(seed)
 
 
-def run_epoch(model, loader, device, loss_fn, opt=None, scaler=None):
+def run_epoch(model, loader, device, loss_fn, opt=None, scaler=None, use_amp=False, desc=""):
     """One pass over `loader`. Trains if `opt` is given, otherwise just evaluates."""
     training = opt is not None
     model.train(training)
     total_loss, preds, labels = 0.0, [], []
-    use_amp = device.type == "cuda"
     with torch.set_grad_enabled(training):
-        for x, y in loader:
+        for x, y in tqdm(loader, desc=desc, leave=False, unit="batch", dynamic_ncols=True):
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
                 logits = model(x)
@@ -88,6 +91,8 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"device: {torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU (this will be slow)'}")
+    use_amp = args.amp and device.type == "cuda"
+    torch.backends.cudnn.benchmark = True  # input size is fixed, so let cuDNN pick its fastest kernels
 
     parts = load_split(args.splits, args.split, args.fold)
     print("images: " + ", ".join(f"{k}={len(v)}" for k, v in parts.items()))
@@ -104,18 +109,23 @@ def main() -> None:
     loss_fn = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
-    scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
+    scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
 
     run_dir = Path(args.runs) / args.name
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.json").write_text(json.dumps(vars(args), indent=2))
-    print(f"run folder: {run_dir}\n")
+    print(f"run folder: {run_dir}")
+    if args.workers > 0:
+        print(f"starting {args.workers} data-loading workers (takes ~30s on Windows the first time)...")
+    print()
 
     history, best_f1 = [], -1.0
     for epoch in range(1, args.epochs + 1):
         t0 = time.time()
-        tr_loss, tr_acc, tr_f1 = run_epoch(model, train_dl, device, loss_fn, opt, scaler)
-        va_loss, va_acc, va_f1 = run_epoch(model, val_dl, device, loss_fn)
+        tr_loss, tr_acc, tr_f1 = run_epoch(model, train_dl, device, loss_fn, opt, scaler, use_amp,
+                                           desc=f"epoch {epoch}/{args.epochs} train")
+        va_loss, va_acc, va_f1 = run_epoch(model, val_dl, device, loss_fn, use_amp=use_amp,
+                                           desc=f"epoch {epoch}/{args.epochs} val")
         sched.step()
 
         improved = va_f1 > best_f1

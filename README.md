@@ -12,6 +12,22 @@ never saw during training, plus a live webcam alert demo.
 | `train.py` | Trains one model on one split/fold, keeps the best-validation-F1 checkpoint |
 | `evaluate.py` | 10-class + binary metrics, tunes the alert threshold on validation, confusion matrix |
 | `demo.py` | Webcam (or video file) demo with smoothing and an audible alert |
+| `distracted_driver_colab.ipynb` | The whole pipeline in one Colab notebook (see below) |
+
+## Running everything on Google Colab
+
+`distracted_driver_colab.ipynb` contains the code above plus the full experiment grid and every analysis for the
+poster and report. It needs no local setup:
+
+1. Upload it to Colab and pick **Runtime → Change runtime type → T4 GPU**.
+2. Add the Colab secrets `KAGGLE_USERNAME` and `KAGGLE_KEY` (key icon in the left sidebar).
+3. **Runtime → Run all.**
+
+It downloads and prepares the data, rebuilds the same `splits.csv` (and checks that it matches), trains 9 setups on
+5 folds, and saves runs, figures and tables to `MyDrive/comp576/`. Re-running skips finished work. Besides the
+models above, it adds a ResNet-18 trained from scratch (to separate ImageNet pretraining from architecture),
+driver-focused cropping with a person detector, a near-duplicate leakage analysis, Grad-CAM, and per-driver results.
+The best model trained on the driver split is copied to `MyDrive/comp576/export/` for `demo.py --run`.
 
 ## 1. Setup (Windows, NVIDIA GPU)
 

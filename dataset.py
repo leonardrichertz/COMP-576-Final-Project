@@ -45,19 +45,37 @@ def train_transform(augment: bool) -> T.Compose:
     ])
 
 
-def load_split(splits_csv: str, split: str, fold: int) -> dict[str, pd.DataFrame]:
+def split_frames(df: pd.DataFrame, split: str, fold: int) -> dict[str, pd.DataFrame]:
     """Fold `fold` is test, fold `fold+1` is validation, the remaining folds are training."""
-    df = pd.read_csv(splits_csv)
     col = {"driver": "driver_fold", "random": "random_fold"}[split]
     n_folds = df[col].nunique()
     if not 0 <= fold < n_folds:
         raise ValueError(f"--fold must be in [0, {n_folds - 1}]")
     val_fold = (fold + 1) % n_folds
-    return {
+    sets = {
         "train": df[~df[col].isin([fold, val_fold])].reset_index(drop=True),
         "val": df[df[col] == val_fold].reset_index(drop=True),
         "test": df[df[col] == fold].reset_index(drop=True),
     }
+    check_split(sets, split, n_images=len(df))
+    return sets
+
+
+def check_split(sets: dict[str, pd.DataFrame], split: str, n_images: int) -> None:
+    """Leakage checks: every image in exactly one set; for the driver split, every driver too."""
+    paths = {name: set(s.path) for name, s in sets.items()}
+    assert sum(len(p) for p in paths.values()) == n_images, "images missing or duplicated across sets"
+    assert not (paths["train"] & paths["val"] or paths["train"] & paths["test"] or paths["val"] & paths["test"]), \
+        "an image appears in more than one set"
+    if split == "driver":
+        subj = {name: set(s.subject) for name, s in sets.items()}
+        shared = (subj["train"] & subj["val"]) | (subj["train"] & subj["test"]) | (subj["val"] & subj["test"])
+        assert not shared, f"drivers in more than one set: {sorted(shared)}"
+
+
+def load_split(splits_csv: str, split: str, fold: int) -> dict[str, pd.DataFrame]:
+    """Read splits.csv and return the leakage-checked train/val/test frames for one split and fold."""
+    return split_frames(pd.read_csv(splits_csv), split, fold)
 
 
 class DriverDataset(Dataset):

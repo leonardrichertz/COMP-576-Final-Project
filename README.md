@@ -20,7 +20,8 @@ never saw during training, plus a live webcam alert demo.
 poster and report. It needs no local setup:
 
 1. Upload it to Colab and pick **Runtime → Change runtime type → T4 GPU**.
-2. Add the Colab secrets `KAGGLE_USERNAME` and `KAGGLE_KEY` (key icon in the left sidebar).
+2. Create an API token on kaggle.com → Settings → API and add it as the Colab secret `KAGGLE_API_TOKEN`
+   (key icon in the left sidebar). Accept the competition rules on Kaggle once; nothing is ever submitted.
 3. **Runtime → Run all.**
 
 It downloads and prepares the data, rebuilds the same `splits.csv` (and checks that it matches), trains 9 setups on

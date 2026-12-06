@@ -9,13 +9,16 @@ so both split types have the same train/val/test proportions (about 60/20/20). R
 all 5 folds gives mean +/- std, which matters because 26 drivers is a small sample.
 
 Usage:
-    python make_splits.py --csv state-farm/driver_imgs_list.csv
+    python make_splits.py --csv state-farm/driver_imgs_list.csv --img-root data/train_320
 """
 import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
+
+from dataset import split_frames
 
 
 def main() -> None:
@@ -24,6 +27,7 @@ def main() -> None:
     ap.add_argument("--out", default="splits.csv")
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--img-root", help="optional: check every image exists here (e.g. data/train_320)")
     args = ap.parse_args()
 
     df = pd.read_csv(args.csv)  # columns: subject, classname, img
@@ -56,6 +60,27 @@ def main() -> None:
     print((pd.crosstab(df.driver_fold, df.label, normalize="index") * 100).round(1).to_string())
     print("\nClass proportions (%) per random fold:")
     print((pd.crosstab(df.random_fold, df.label, normalize="index") * 100).round(1).to_string())
+
+    # Check the train/val/test sets train.py will actually use, for every fold.
+    print("\nTrain/val/test sets per fold (test = fold k, val = fold k+1):")
+    for split in ("driver", "random"):
+        for k in range(args.folds):
+            sets = split_frames(df, split, k)  # asserts no image (and, for driver, no driver) is shared
+            subj = {name: set(s.subject) for name, s in sets.items()}
+            shared = len((subj["train"] | subj["val"]) & subj["test"])
+            # Largest gap between a class's share in train and in test, in percentage points.
+            dist = pd.DataFrame({n: s.label.value_counts(normalize=True) for n, s in sets.items()}).fillna(0) * 100
+            gap = (dist["train"] - dist["test"]).abs().max()
+            sizes = "/".join(str(len(sets[n])) for n in ("train", "val", "test"))
+            print(f"  {split:6s} fold {k}: train/val/test = {sizes} images, "
+                  f"{len(subj['train'])}/{len(subj['val'])}/{len(subj['test'])} drivers, "
+                  f"test drivers also seen in train/val: {shared}, max class gap train vs test: {gap:.1f} pts")
+
+    if args.img_root:
+        missing = [p for p in df.path if not (Path(args.img_root) / p).is_file()]
+        if missing:
+            raise SystemExit(f"{len(missing)} images listed in the CSV are missing under {args.img_root}, e.g. {missing[:3]}")
+        print(f"\nAll {len(df)} images found under {args.img_root}")
 
     df[["subject", "classname", "img", "path", "label", "driver_fold", "random_fold"]].to_csv(args.out, index=False)
     print(f"\nWrote {args.out}")

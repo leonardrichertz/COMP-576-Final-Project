@@ -42,10 +42,12 @@ or call `.venv\Scripts\python.exe` directly instead of `python`.
 
 ```powershell
 python preprocess.py --src state-farm/imgs/train --dst data/train_320
-python make_splits.py --csv state-farm/driver_imgs_list.csv
+python make_splits.py --csv state-farm/driver_imgs_list.csv --img-root data/train_320
 ```
 
-Commit `splits.csv` so everyone uses identical splits.
+Commit `splits.csv` so everyone uses identical splits. `make_splits.py` prints the train/val/test
+sizes, drivers and class balance for every fold and stops if any driver is in more than one
+set of the driver split. `load_split` runs the same check every time training or evaluation loads a split.
 
 ## 4. First milestone: the generalization gap
 

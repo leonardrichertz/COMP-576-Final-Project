@@ -19,8 +19,12 @@ def resize_one(src: Path, dst: Path, size: tuple[int, int]) -> None:
     if dst.exists():
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a temp file and rename, so an interrupted run never leaves a truncated
+    # JPEG behind that later runs would skip as "already done".
+    tmp = dst.with_name(dst.name + ".tmp")
     with Image.open(src) as im:
-        im.convert("RGB").resize(size, Image.BILINEAR).save(dst, quality=95)
+        im.convert("RGB").resize(size, Image.BILINEAR).save(tmp, format="JPEG", quality=95)
+    tmp.replace(dst)
 
 
 def main() -> None:
@@ -42,7 +46,14 @@ def main() -> None:
         jobs = [pool.submit(resize_one, f, dst / f.parent.name / f.name, size) for f in files]
         for j in tqdm(jobs, desc="resizing"):
             j.result()
-    print(f"Wrote {len(files)} images to {dst}")
+
+    out = sorted(dst.glob("c[0-9]/*.jpg"))
+    if len(out) != len(files):
+        raise SystemExit(f"Expected {len(files)} images in {dst}, found {len(out)}")
+    with Image.open(out[0]) as im:
+        if im.size != size:
+            raise SystemExit(f"{out[0]} is {im.size}, expected {size}: delete {dst} and rerun")
+    print(f"{len(files)} images ready in {dst} at {size[0]}x{size[1]}")
 
 
 if __name__ == "__main__":

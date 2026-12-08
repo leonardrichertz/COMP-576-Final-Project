@@ -11,7 +11,8 @@ never saw during training, plus a live webcam alert demo.
 | `models.py` | `SimpleCNN` baseline (from scratch) and pretrained ResNet-18 |
 | `train.py` | Trains one model on one split/fold, keeps the best-validation-F1 checkpoint |
 | `evaluate.py` | 10-class + binary metrics, tunes the alert threshold on validation, confusion matrix |
-| `demo.py` | Webcam (or video file) demo with smoothing and an audible alert |
+| `demo.py` | Webcam (or video file) demo with smoothing and an audible alert; logs every session |
+| `demo_stats.py` | Statistics of logged demo sessions: FPS, alerts, and with labels accuracy and false alerts |
 | `distracted_driver_colab.ipynb` | The whole pipeline in one Colab notebook (see below) |
 
 ## Running everything on Google Colab
@@ -94,8 +95,20 @@ python demo.py --run runs/resnet18_aug_driver_f0_s0 --source recording.mp4
 python demo.py                                                # untrained placeholder model
 ```
 
+The trained model is the one in `--run` (its `best.pt`); without `--run` the model is untrained.
 The alert threshold is read from the run's `metrics.json` (run `evaluate.py` first).
 Point the camera at the driver from the side, similar to the dataset's passenger-side view.
+
+Every session is saved to `demo_logs/<time>_<run>/`: `frames.csv` has one row per frame (time, speed, all 10
+probabilities, smoothed score, alert state) and `summary.json` has the settings and statistics, which are also
+printed when the demo stops. While the window is open, press **0-9** to record what the person is actually doing
+(the dataset's classes c0-c9, listed at start-up) and **u** when unknown. Labeled frames add accuracy, per-frame
+recall and false-alarm rate, false alerts per minute of safe driving, and alert delay to the statistics.
+
+```powershell
+python demo_stats.py                       # statistics of every session, plus all of them pooled
+python demo_stats.py demo_logs/<session>   # one session
+```
 
 ## Gotchas
 

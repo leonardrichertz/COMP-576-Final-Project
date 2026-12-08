@@ -4,20 +4,32 @@ An alert fires when the distraction probability, averaged over the last --window
 stays at or above the threshold for --alert-seconds. The threshold comes from the run's
 metrics.json (tuned on validation by evaluate.py) unless --threshold is given.
 
-Without --run, an untrained ResNet-18 is used so you can build and test the loop before
-a trained checkpoint exists (its predictions are meaningless).
+The trained model is the one in --run: train.py's best.pt (weights) and config.json (which
+architecture). Without --run, an untrained ResNet-18 is used so you can build and test the
+loop before a trained checkpoint exists (its predictions are meaningless).
+
+Every session is saved to demo_logs/<time>_<run>/: frames.csv (one row per frame: time,
+speed, all 10 probabilities, smoothed score, alert state, label) and summary.json (settings
+and the statistics from demo_stats.py, which are also printed when the demo stops).
+
+While the window is open, press 0-9 to record what the person in front of the camera is
+actually doing (the dataset's classes c0-c9, listed at start-up), u when unknown, q to quit.
+Labeled frames add accuracy, false alerts and alert delay to the statistics.
 
 Usage:
-    python demo.py --run runs/resnet18_aug_driver_f0_s0          # webcam 0, press q to quit
-    python demo.py --run runs/... --source clip.mp4              # a recorded video instead
+    python demo.py --run runs/resnet18_aug_driver_f2_s0          # webcam 0, press q to quit
+    python demo.py --run runs/... --source clip.mp4              # a recorded video, played at its real speed
     python demo.py --run runs/... --no-display --max-frames 300  # just measure FPS
+    python demo_stats.py                                         # statistics of every saved session
 """
 import argparse
+import csv
 import json
 import sys
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -25,8 +37,12 @@ import numpy as np
 import torch
 from PIL import Image
 
-from dataset import CLASSES, SAFE, eval_transform
+from dataset import CLASSES, IMG_SIZE, SAFE, eval_transform
+from demo_stats import finish_session, print_summary
 from models import build_model
+
+FRAME_COLUMNS = ["frame", "t", "loop_ms", "model_ms", "label", "pred", "p_distracted", "smooth", "alerting",
+                 *(f"p_c{i}" for i in range(len(CLASSES)))]
 
 
 def beep() -> None:
@@ -50,11 +66,25 @@ def load(run: str | None, device):
     return model.to(device).eval(), threshold
 
 
-def draw(frame, label, conf, smooth, threshold, fps, alerting) -> None:
+def start_session(args, device, threshold: float) -> Path:
+    """Create the session folder and write its settings, so even a crashed session can be analysed."""
+    started = datetime.now()
+    session = Path(args.log_dir) / f"{started:%Y%m%d-%H%M%S}_{Path(args.run).name if args.run else 'untrained'}"
+    session.mkdir(parents=True)
+    settings = dict(run=args.run, source=args.source, device=device.type, threshold=threshold,
+                    window=args.window, alert_seconds=args.alert_seconds,
+                    started=started.isoformat(timespec="seconds"))
+    (session / "summary.json").write_text(json.dumps({"settings": settings}, indent=2))
+    return session
+
+
+def draw(frame, pred, conf, smooth, threshold, fps, alerting, label) -> None:
     h, w = frame.shape[:2]
     color = (0, 0, 255) if alerting else (0, 200, 0)
-    cv2.putText(frame, f"{label} ({conf:.2f})", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    cv2.putText(frame, f"{pred} ({conf:.2f})", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
     cv2.putText(frame, f"FPS {fps:.1f}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    if label is not None:  # what the person is actually doing, set with keys 0-9
+        cv2.putText(frame, f"label: {CLASSES[label]}", (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
     # distraction meter with threshold marker
     x0, y0, bw, bh = 10, h - 30, w - 20, 16
     cv2.rectangle(frame, (x0, y0), (x0 + bw, y0 + bh), (80, 80, 80), -1)
@@ -75,6 +105,8 @@ def main() -> None:
     ap.add_argument("--alert-seconds", type=float, default=2.0)
     ap.add_argument("--no-display", action="store_true")
     ap.add_argument("--max-frames", type=int, default=0, help="stop after N frames (0 = run until q / end of video)")
+    ap.add_argument("--log-dir", default="demo_logs", help="each session is saved in a new folder here")
+    ap.add_argument("--no-log", action="store_true", help="save nothing")
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -84,53 +116,95 @@ def main() -> None:
           f"alert after {args.alert_seconds}s")
 
     tf = eval_transform()
+    with torch.no_grad():  # the first forward pass is slow (CUDA start-up); keep it out of the timings
+        model(torch.zeros(1, 3, *IMG_SIZE, device=device))
     cap = cv2.VideoCapture(int(args.source) if args.source.isdigit() else args.source)
     if not cap.isOpened():
         raise SystemExit(f"could not open video source {args.source!r}")
+    # Play video files at their recorded speed: alert timing (--alert-seconds) uses the wall clock,
+    # so a file processed as fast as possible would never stay distracted long enough to alert.
+    file_fps = 0.0 if args.source.isdigit() else cap.get(cv2.CAP_PROP_FPS)
+    frame_period = 1.0 / file_fps if file_fps > 0 else 0.0
+
+    session = None if args.no_log else start_session(args, device, threshold)
+    log_file = open(session / "frames.csv", "w", newline="") if session else None
+    log = csv.writer(log_file) if log_file else None
+    if log:
+        log.writerow(FRAME_COLUMNS)
+        print(f"logging to {session}")
+    if not args.no_display:
+        print("Label keys: " + ", ".join(f"{i} = {c}" for i, c in enumerate(CLASSES)) + ", u = unknown, q = quit")
 
     recent = deque(maxlen=args.window)
+    label = None  # what the person is actually doing (keys 0-9), None = not labeled
     above_since, last_beep, was_alerting = None, 0.0, False
     frames, alerts, fps, t_start, t_prev = 0, 0, 0.0, time.perf_counter(), time.perf_counter()
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # OpenCV is BGR; the model was trained on RGB
-        x = tf(Image.fromarray(rgb)).unsqueeze(0).to(device)
-        with torch.no_grad():
-            probs = model(x).softmax(1)[0].cpu().numpy()
-
-        recent.append(1.0 - probs[SAFE])
-        smooth = float(np.mean(recent))
-        now = time.perf_counter()
-        above_since = (above_since or now) if smooth >= threshold else None
-        alerting = above_since is not None and now - above_since >= args.alert_seconds
-        if alerting and not was_alerting:
-            alerts += 1
-        if alerting and now - last_beep >= 1.0:
-            beep()
-            last_beep = now
-        was_alerting = alerting
-
-        if frames:
-            inst = 1.0 / max(now - t_prev, 1e-6)
-            fps = inst if fps == 0.0 else 0.9 * fps + 0.1 * inst
-        t_prev = now
-        frames += 1
-
-        if not args.no_display:
-            k = int(probs.argmax())
-            draw(frame, CLASSES[k], probs[k], smooth, threshold, fps, alerting)
-            cv2.imshow("Distracted driver demo (q to quit)", frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+    try:
+        while True:
+            t_frame = time.perf_counter()
+            ok, frame = cap.read()
+            if not ok:
                 break
-        if args.max_frames and frames >= args.max_frames:
-            break
+            t_model = time.perf_counter()
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # OpenCV is BGR; the model was trained on RGB
+            x = tf(Image.fromarray(rgb)).unsqueeze(0).to(device)
+            with torch.no_grad():
+                probs = model(x).softmax(1)[0].cpu().numpy()
+            now = time.perf_counter()
+            model_ms = (now - t_model) * 1000
 
-    cap.release()
-    cv2.destroyAllWindows()
+            p_distracted = float(1.0 - probs[SAFE])
+            recent.append(p_distracted)
+            smooth = float(np.mean(recent))
+            above_since = (above_since or now) if smooth >= threshold else None
+            alerting = above_since is not None and now - above_since >= args.alert_seconds
+            if alerting and not was_alerting:
+                alerts += 1
+            if alerting and now - last_beep >= 1.0:
+                beep()
+                last_beep = now
+            was_alerting = alerting
+
+            loop_ms = (now - t_prev) * 1000 if frames else 0.0
+            if frames:
+                inst = 1000.0 / max(loop_ms, 1e-3)
+                fps = inst if fps == 0.0 else 0.9 * fps + 0.1 * inst
+            t_prev = now
+            k = int(probs.argmax())
+            if log:
+                log.writerow([frames, f"{now - t_start:.3f}", f"{loop_ms:.1f}", f"{model_ms:.1f}",
+                              "" if label is None else label, k, f"{p_distracted:.4f}", f"{smooth:.4f}",
+                              int(alerting), *(f"{p:.4f}" for p in probs)])
+            frames += 1
+
+            if not args.no_display:
+                draw(frame, CLASSES[k], probs[k], smooth, threshold, fps, alerting, label)
+                cv2.imshow("Distracted driver demo (q to quit)", frame)
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q"):
+                    break
+                if ord("0") <= key <= ord("9"):
+                    label = key - ord("0")
+                elif key == ord("u"):
+                    label = None
+            if args.max_frames and frames >= args.max_frames:
+                break
+            if frame_period:
+                time.sleep(max(0.0, t_frame + frame_period - time.perf_counter()))
+    except KeyboardInterrupt:  # Ctrl+C still saves the statistics
+        pass
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+        if log_file:
+            log_file.close()
+
     elapsed = time.perf_counter() - t_start
     print(f"{frames} frames in {elapsed:.1f}s ({frames / max(elapsed, 1e-6):.1f} FPS avg), {alerts} alert(s)")
+    if session:
+        print()
+        print_summary(finish_session(session))
+        print(f"\nSaved {session / 'frames.csv'} and {session / 'summary.json'}")
 
 
 if __name__ == "__main__":

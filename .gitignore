@@ -3,5 +3,7 @@ __pycache__/
 state-farm/
 data/
 runs/
+cache/
+export/
 demo_logs/
 *.zip

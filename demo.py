@@ -16,8 +16,18 @@ While the window is open, press 0-9 to record what the person in front of the ca
 actually doing (the dataset's classes c0-c9, listed at start-up), u when unknown, q to quit.
 Labeled frames add accuracy, false alerts and alert delay to the statistics.
 
+Camera placement matters more than anything else: the model only knows the dataset's view (camera
+high on the passenger side, about 45 degrees to the driver, steering wheel visible). Moving the
+camera, zooming in or out, or mirroring the view sharply raises false alarms. To help:
+  - the window shows exactly what the model sees; press g to overlay a dataset image and line the
+    camera up with it (--guide picks the image)
+  - each frame is centre-cropped to 4:3 like the training images (--no-aspect-crop to turn off)
+  - camera on the driver's LEFT? use --mirror: the frame is flipped to match the dataset and the
+    left/right classes are swapped back, so predictions still name the real hand
+
 Usage:
-    python demo.py --run runs/resnet18_aug_driver_f2_s0          # webcam 0, press q to quit
+    python demo.py --run export                                  # webcam 0, press q to quit
+    python demo.py --run export --mirror                         # camera on the driver's left
     python demo.py --run runs/... --source clip.mp4              # a recorded video, played at its real speed
     python demo.py --run runs/... --no-display --max-frames 300  # just measure FPS
     python demo_stats.py                                         # statistics of every saved session
@@ -37,12 +47,41 @@ import numpy as np
 import torch
 from PIL import Image
 
-from dataset import CLASSES, IMG_SIZE, SAFE, eval_transform
+from dataset import CLASSES, IMG_SIZE, SAFE, eval_transform, mirror_label
 from demo_stats import finish_session, print_summary
 from models import build_model
 
 FRAME_COLUMNS = ["frame", "t", "loop_ms", "model_ms", "label", "pred", "p_distracted", "smooth", "alerting",
                  *(f"p_c{i}" for i in range(len(CLASSES)))]
+MIRROR_ORDER = [mirror_label(c) for c in range(len(CLASSES))]  # probs[MIRROR_ORDER]: mirrored view -> real hands
+GUIDE_DIRS = ["data/train_320/c0", "cache/train_320/c0"]  # where a default guide image is looked for
+
+
+def model_view(frame: np.ndarray, aspect_crop: bool, mirror: bool) -> np.ndarray:
+    """The part of the camera frame the model sees: centre-cropped to 4:3 (the training images' shape,
+    which the model then squashes to 224x224 exactly as in training) and flipped if --mirror."""
+    if aspect_crop:
+        h, w = frame.shape[:2]
+        if w * 3 > h * 4:  # wider than 4:3 (e.g. 16:9): trim the sides
+            cw = h * 4 // 3
+            frame = frame[:, (w - cw) // 2:(w - cw) // 2 + cw]
+        elif w * 3 < h * 4:  # taller than 4:3: trim top and bottom
+            ch = w * 3 // 4
+            frame = frame[(h - ch) // 2:(h - ch) // 2 + ch]
+    if mirror:
+        frame = frame[:, ::-1]
+    return np.ascontiguousarray(frame)
+
+
+def load_guide(path: str | None) -> np.ndarray | None:
+    """A dataset image (BGR) to overlay with g, for lining the camera up with the training view."""
+    if path is None:
+        found = [p for d in GUIDE_DIRS for p in sorted(Path(d).glob("*.jpg"))[:1]]
+        path = str(found[0]) if found else None
+    image = cv2.imread(path) if path else None
+    if path and image is None:
+        print(f"could not read guide image {path}")
+    return image
 
 
 def beep() -> None:
@@ -72,8 +111,8 @@ def start_session(args, device, threshold: float) -> Path:
     session = Path(args.log_dir) / f"{started:%Y%m%d-%H%M%S}_{Path(args.run).name if args.run else 'untrained'}"
     session.mkdir(parents=True)
     settings = dict(run=args.run, source=args.source, device=device.type, threshold=threshold,
-                    window=args.window, alert_seconds=args.alert_seconds,
-                    started=started.isoformat(timespec="seconds"))
+                    window=args.window, alert_seconds=args.alert_seconds, mirror=args.mirror,
+                    aspect_crop=args.aspect_crop, started=started.isoformat(timespec="seconds"))
     (session / "summary.json").write_text(json.dumps({"settings": settings}, indent=2))
     return session
 
@@ -107,13 +146,21 @@ def main() -> None:
     ap.add_argument("--max-frames", type=int, default=0, help="stop after N frames (0 = run until q / end of video)")
     ap.add_argument("--log-dir", default="demo_logs", help="each session is saved in a new folder here")
     ap.add_argument("--no-log", action="store_true", help="save nothing")
+    ap.add_argument("--mirror", action="store_true",
+                    help="camera on the driver's left: flip frames to match the dataset's passenger-side view")
+    ap.add_argument("--aspect-crop", action=argparse.BooleanOptionalAction, default=True,
+                    help="centre-crop frames to 4:3 like the training images (default on)")
+    ap.add_argument("--guide", default=None,
+                    help="image to overlay with g for lining up the camera (default: a dataset safe-driving image)")
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, tuned = load(args.run, device)
     threshold = args.threshold if args.threshold is not None else (tuned if tuned is not None else 0.5)
     print(f"device {device.type}, alert threshold {threshold:.3f}, window {args.window} frames, "
-          f"alert after {args.alert_seconds}s")
+          f"alert after {args.alert_seconds}s, 4:3 crop {'on' if args.aspect_crop else 'off'}, "
+          f"mirror {'on' if args.mirror else 'off'}")
+    guide, show_guide = (None, False) if args.no_display else (load_guide(args.guide), False)
 
     tf = eval_transform()
     with torch.no_grad():  # the first forward pass is slow (CUDA start-up); keep it out of the timings
@@ -133,7 +180,8 @@ def main() -> None:
         log.writerow(FRAME_COLUMNS)
         print(f"logging to {session}")
     if not args.no_display:
-        print("Label keys: " + ", ".join(f"{i} = {c}" for i, c in enumerate(CLASSES)) + ", u = unknown, q = quit")
+        print("Label keys: " + ", ".join(f"{i} = {c}" for i, c in enumerate(CLASSES)) + ", u = unknown, q = quit"
+              + (", g = camera guide overlay" if guide is not None else ""))
 
     recent = deque(maxlen=args.window)
     label = None  # what the person is actually doing (keys 0-9), None = not labeled
@@ -146,10 +194,13 @@ def main() -> None:
             if not ok:
                 break
             t_model = time.perf_counter()
+            frame = model_view(frame, args.aspect_crop, args.mirror)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # OpenCV is BGR; the model was trained on RGB
             x = tf(Image.fromarray(rgb)).unsqueeze(0).to(device)
             with torch.no_grad():
                 probs = model(x).softmax(1)[0].cpu().numpy()
+            if args.mirror:  # the model saw a mirrored person: its "right hand" is the real left hand
+                probs = probs[MIRROR_ORDER]
             now = time.perf_counter()
             model_ms = (now - t_model) * 1000
 
@@ -178,6 +229,9 @@ def main() -> None:
             frames += 1
 
             if not args.no_display:
+                if show_guide:
+                    ghost = cv2.resize(guide, (frame.shape[1], frame.shape[0]))
+                    frame = cv2.addWeighted(frame, 0.6, ghost, 0.4, 0)
                 draw(frame, CLASSES[k], probs[k], smooth, threshold, fps, alerting, label)
                 cv2.imshow("Distracted driver demo (q to quit)", frame)
                 key = cv2.waitKey(1) & 0xFF
@@ -187,6 +241,8 @@ def main() -> None:
                     label = key - ord("0")
                 elif key == ord("u"):
                     label = None
+                elif key == ord("g") and guide is not None:
+                    show_guide = not show_guide
             if args.max_frames and frames >= args.max_frames:
                 break
             if frame_period:

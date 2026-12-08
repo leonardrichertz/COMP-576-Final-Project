@@ -3,6 +3,7 @@
 train.py, evaluate.py, and demo.py all import from here, so the webcam sees exactly
 the same preprocessing as the model did during training.
 """
+import random
 from pathlib import Path
 
 import pandas as pd
@@ -32,10 +33,35 @@ def eval_transform() -> T.Compose:
     return T.Compose([T.Resize(IMG_SIZE), T.ToTensor(), T.Normalize(MEAN, STD)])
 
 
-def train_transform(augment: bool) -> T.Compose:
+MIRROR_SWAP = {1: 3, 3: 1, 2: 4, 4: 2}  # in a mirrored image, right-hand texting/phone looks like left-hand
+FILL = tuple(round(255 * m) for m in MEAN)  # border colour for zoom-out / shift / perspective (0 after Normalize)
+
+
+def mirror_label(label: int) -> int:
+    return MIRROR_SWAP.get(label, label)
+
+
+def train_transform(augment) -> T.Compose:
+    """augment: False/None = none, True or "standard" = the original recipe, "robust" = camera-placement robust.
+
+    "robust" targets the failures measured on unseen drivers under webcam-like changes: the person
+    closer or farther, the frame shifted, tilted, seen from another angle, squashed from 16:9, blurred
+    or grey. Mirroring is done by DriverDataset (mirror_p), because it must also swap left/right labels.
+    """
     if not augment:
         return eval_transform()
-    # No RandomHorizontalFlip: flipping turns "texting - right" into "texting - left".
+    if augment == "robust":
+        return T.Compose([
+            T.RandomResizedCrop(IMG_SIZE, scale=(0.45, 1.0), ratio=(1.0, 1.9)),  # closer; 4:3 or 16:9 squashed
+            T.RandomApply([T.RandomAffine(degrees=15, translate=(0.12, 0.12), scale=(0.7, 1.05), fill=FILL)], p=0.7),
+            T.RandomPerspective(distortion_scale=0.3, p=0.5, fill=FILL),  # camera at a different angle
+            T.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.3, hue=0.05),
+            T.RandomGrayscale(p=0.1),
+            T.RandomApply([T.GaussianBlur(9, sigma=(0.1, 2.5))], p=0.3),
+            T.ToTensor(),
+            T.Normalize(MEAN, STD),
+        ])
+    # No plain RandomHorizontalFlip: flipping turns "texting - right" into "texting - left".
     return T.Compose([
         T.RandomResizedCrop(IMG_SIZE, scale=(0.75, 1.0), ratio=(1.1, 1.45)),
         T.RandomRotation(10),
@@ -79,15 +105,21 @@ def load_split(splits_csv: str, split: str, fold: int) -> dict[str, pd.DataFrame
 
 
 class DriverDataset(Dataset):
-    def __init__(self, df: pd.DataFrame, root: str, transform):
+    def __init__(self, df: pd.DataFrame, root: str, transform, mirror_p: float = 0.0):
+        """mirror_p: chance of flipping an image left-right and swapping its left/right label (training only)."""
         self.paths = [Path(root) / p for p in df.path]
         self.labels = df.label.tolist()
         self.transform = transform
+        self.mirror_p = mirror_p
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i):
+        label = self.labels[i]
         with Image.open(self.paths[i]) as im:
-            x = self.transform(im.convert("RGB"))
-        return x, self.labels[i]
+            im = im.convert("RGB")
+            if self.mirror_p and random.random() < self.mirror_p:
+                im, label = im.transpose(Image.FLIP_LEFT_RIGHT), mirror_label(label)
+            x = self.transform(im)
+        return x, label

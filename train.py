@@ -6,6 +6,7 @@ Examples:
     python train.py --model resnet18 --split driver --fold 0
     python train.py --model resnet18 --split random --fold 0
     python train.py --model simple   --split driver --fold 0 --augment --epochs 30
+    python train.py --model resnet18 --split driver --fold 0 --augment robust
 """
 import argparse
 import json
@@ -32,7 +33,11 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--model", choices=["simple", "resnet18"], default="resnet18")
     ap.add_argument("--split", choices=["driver", "random"], default="driver")
     ap.add_argument("--fold", type=int, default=0, help="which fold is the test set (validation is fold+1)")
-    ap.add_argument("--augment", action="store_true", help="augment training images")
+    ap.add_argument("--augment", nargs="?", const="standard", default=None, choices=["standard", "robust"],
+                    help="augment training images: --augment (standard recipe) or --augment robust "
+                         "(camera-placement robust, adds mirroring with left/right label swap)")
+    ap.add_argument("--mirror-p", type=float, default=None,
+                    help="chance of mirroring a training image (default: 0.5 with --augment robust, else 0)")
     ap.add_argument("--pretrained", action=argparse.BooleanOptionalAction, default=True,
                     help="ImageNet weights for resnet18 (--no-pretrained to train it from scratch)")
     ap.add_argument("--epochs", type=int, default=10)
@@ -85,8 +90,11 @@ def run_epoch(model, loader, device, loss_fn, opt=None, scaler=None, use_amp=Fal
 def main() -> None:
     args = parse_args()
     args.lr = args.lr or DEFAULT_LR[args.model]
-    args.name = args.name or (
-        f"{args.model}_{'aug' if args.augment else 'noaug'}_{args.split}_f{args.fold}_s{args.seed}")
+    if args.mirror_p is None:
+        args.mirror_p = 0.5 if args.augment == "robust" else 0.0
+    aug_tag = {None: "noaug", "standard": "aug", "robust": "robustaug"}[args.augment]
+    model_tag = args.model + ("" if args.pretrained or args.model != "resnet18" else "-scratch")
+    args.name = args.name or f"{model_tag}_{aug_tag}_{args.split}_f{args.fold}_s{args.seed}"
     set_seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -101,7 +109,7 @@ def main() -> None:
 
     loader_kw = dict(batch_size=args.batch_size, num_workers=args.workers,
                      pin_memory=device.type == "cuda", persistent_workers=args.workers > 0)
-    train_dl = DataLoader(DriverDataset(parts["train"], args.data, train_transform(args.augment)),
+    train_dl = DataLoader(DriverDataset(parts["train"], args.data, train_transform(args.augment), args.mirror_p),
                           shuffle=True, drop_last=True, **loader_kw)
     val_dl = DataLoader(DriverDataset(parts["val"], args.data, eval_transform()), shuffle=False, **loader_kw)
 

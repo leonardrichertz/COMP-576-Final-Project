@@ -81,7 +81,7 @@ near-identical frames of the same driver land in both train and test.
 
 ## 5. Experiment grid
 
-Vary `--model {simple,resnet18}`, `--augment`, `--split {driver,random}`, `--fold 0..4`, `--seed`.
+Vary `--model {simple,resnet18}`, `--augment` / `--augment robust`, `--split {driver,random}`, `--fold 0..4`, `--seed`.
 Run folders are named from the settings, e.g. `runs/simple_aug_driver_f3_s0`.
 
 - Choose models and settings using **validation** results only.
@@ -97,7 +97,14 @@ python demo.py                                                # untrained placeh
 
 The trained model is the one in `--run` (its `best.pt`); without `--run` the model is untrained.
 The alert threshold is read from the run's `metrics.json` (run `evaluate.py` first).
-Point the camera at the driver from the side, similar to the dataset's passenger-side view.
+
+**Camera placement is the biggest factor.** The model only knows the dataset's view: camera high on the passenger
+side, about 45° to the driver, steering wheel visible. A different angle, a much closer or farther camera, or a
+mirrored view makes it flag safe driving as distracted. The window shows exactly what the model sees:
+- press **g** to overlay a dataset image and move the camera until the person lines up with it;
+- frames are centre-cropped to 4:3 like the training images (`--no-aspect-crop` turns this off);
+- camera on the driver's **left**? Add `--mirror`: frames are flipped to match the dataset and left/right
+  predictions are swapped back, so they still name the real hand.
 
 Every session is saved to `demo_logs/<time>_<run>/`: `frames.csv` has one row per frame (time, speed, all 10
 probabilities, smoothed score, alert state) and `summary.json` has the settings and statistics, which are also
@@ -112,6 +119,7 @@ python demo_stats.py demo_logs/<session>   # one session
 
 ## Gotchas
 
-- **No horizontal flips**: flipping turns "texting - right" into "texting - left".
+- **No plain horizontal flips**: flipping turns "texting - right" into "texting - left". `--augment robust`
+  mirrors images only together with that label swap (`DriverDataset(mirror_p=...)`).
 - **OpenCV frames are BGR**: `demo.py` converts them to RGB before the model sees them.
 - The GTX 1650 has 4 GB of memory: batch size 32 at 224x224 fits. If you get out-of-memory errors, use `--batch-size 16`.

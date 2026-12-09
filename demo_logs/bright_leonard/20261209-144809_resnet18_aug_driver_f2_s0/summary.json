@@ -1,0 +1,35 @@
+{
+  "settings": {
+    "run": "runs/resnet18_aug_driver_f2_s0",
+    "source": "0",
+    "device": "cuda",
+    "threshold": 0.8819646239280701,
+    "window": 15,
+    "alert_seconds": 2.0,
+    "started": "2026-12-09T14:48:09"
+  },
+  "stats": {
+    "frames": 3868,
+    "minutes": 2.1984,
+    "fps": 29.3158,
+    "frame_ms_p95": 48.2,
+    "model_ms_mean": 17.452,
+    "model_ms_p95": 25.4,
+    "alerts": 13,
+    "alerts_per_minute": 5.9133,
+    "alerting_share": 0.5636,
+    "predicted_share": {
+      "safe driving": 0.099,
+      "texting - right": 0.0595,
+      "phone - right": 0.0168,
+      "texting - left": 0.0016,
+      "phone - left": 0.0191,
+      "operating radio": 0.0897,
+      "drinking": 0.0235,
+      "reaching behind": 0.3304,
+      "hair and makeup": 0.3131,
+      "talking to passenger": 0.0473
+    },
+    "labeled_frames": 0
+  }
+}

@@ -5,5 +5,4 @@ data/
 runs/
 cache/
 export/
-demo_logs/
 *.zip

@@ -1,0 +1,172 @@
+{
+  "settings": {
+    "run": "runs/resnet18_aug_driver_f2_s0",
+    "source": "0",
+    "device": "cuda",
+    "threshold": 0.8819646239280701,
+    "window": 15,
+    "alert_seconds": 2.0,
+    "started": "2026-12-08T14:21:03"
+  },
+  "stats": {
+    "frames": 2252,
+    "minutes": 1.2758,
+    "fps": 29.4062,
+    "frame_ms_p95": 46.7,
+    "model_ms_mean": 19.8766,
+    "model_ms_p95": 26.145,
+    "alerts": 1,
+    "alerts_per_minute": 0.7838,
+    "alerting_share": 0.9742,
+    "predicted_share": {
+      "reaching behind": 0.9849,
+      "talking to passenger": 0.0151
+    },
+    "labeled_frames": 1801,
+    "accuracy": 0.0039,
+    "macro_f1": 0.0092,
+    "per_class_recall": {
+      "safe driving": 0.0,
+      "texting - right": 0.0,
+      "phone - right": 0.0,
+      "texting - left": 0.0,
+      "operating radio": 0.0,
+      "talking to passenger": 0.0318
+    },
+    "confusion": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        829,
+        0,
+        22
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        302,
+        0,
+        4
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        215,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        112,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        96,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        213,
+        0,
+        7
+      ]
+    ],
+    "distracted_recall": 1.0,
+    "false_alarm_rate": 1.0,
+    "distracted_recall_smoothed": 1.0,
+    "false_alarm_rate_smoothed": 1.0,
+    "alerts_correct": 0,
+    "alerts_false": 0,
+    "alerts_unlabeled": 1,
+    "false_alerts_per_safe_minute": 0.0,
+    "episode_min_seconds": 2.0,
+    "distraction_episodes": 2,
+    "episodes_alerted": 2,
+    "alert_delay_median_s": 0.0,
+    "alert_delay_max_s": 0.0
+  }
+}

@@ -13,7 +13,11 @@ never saw during training, plus a live webcam alert demo.
 | `evaluate.py` | 10-class + binary metrics, tunes the alert threshold on validation, confusion matrix |
 | `demo.py` | Webcam (or video file) demo with smoothing and an audible alert; logs every session |
 | `demo_stats.py` | Statistics of logged demo sessions: FPS, alerts, and with labels accuracy and false alerts |
+| `augmentation_figure.py` | Poster/report figure: one training image under each augmentation step |
 | `distracted_driver_colab.ipynb` | The whole pipeline in one Colab notebook (see below) |
+| `splits.csv` | The fixed 5-fold driver and random splits every experiment uses |
+| `figures/` | Figures for the poster and report |
+| `demo_logs/` | Logged webcam sessions (see section 6) |
 
 ## Running everything on Google Colab
 
@@ -89,15 +93,22 @@ Run folders are named from the settings, e.g. `runs/simple_aug_driver_f3_s0`.
 
 ## 6. Webcam demo
 
+**Get the demo model first.** Model checkpoints are not in git. The notebook exports the best
+driver-split model to the shared Drive folder `comp576/export/resnet18_aug_driver_f2_s0/`
+(ResNet-18 pretrained on ImageNet, with augmentation). Download that folder and place it so you have
+`runs/resnet18_aug_driver_f2_s0/` containing `best.pt`, `config.json` and `metrics.json`.
+
 ```powershell
-python demo.py --run runs/resnet18_aug_driver_f0_s0          # press q to quit
-python demo.py --run runs/resnet18_aug_driver_f0_s0 --source recording.mp4
+python demo.py --run runs/resnet18_aug_driver_f2_s0          # webcam, press q to quit
+python demo.py --run runs/resnet18_aug_driver_f2_s0 --source recording.mp4   # played at its real speed
+python demo.py --run runs/resnet18_aug_driver_f2_s0 --log-dir demo_logs/<condition>
 python demo.py                                                # untrained placeholder model
 ```
 
 The trained model is the one in `--run` (its `best.pt`); without `--run` the model is untrained.
-The alert threshold is read from the run's `metrics.json` (run `evaluate.py` first).
-Point the camera at the driver from the side, similar to the dataset's passenger-side view.
+The alert threshold is read from the run's `metrics.json` (tuned on validation data).
+Point the camera at the driver from the side, similar to the dataset's passenger-side view: camera on the
+driver's right, so the driver faces the right edge of the image.
 
 Every session is saved to `demo_logs/<time>_<run>/`: `frames.csv` has one row per frame (time, speed, all 10
 probabilities, smoothed score, alert state) and `summary.json` has the settings and statistics, which are also
@@ -106,9 +117,17 @@ printed when the demo stops. While the window is open, press **0-9** to record w
 recall and false-alarm rate, false alerts per minute of safe driving, and alert delay to the statistics.
 
 ```powershell
-python demo_stats.py                       # statistics of every session, plus all of them pooled
-python demo_stats.py demo_logs/<session>   # one session
+python demo_stats.py demo_logs/bright_leonard   # every session in a folder, plus all of them pooled
+python demo_stats.py demo_logs/<folder>/<session>   # one session
 ```
+
+Recorded sessions in `demo_logs/`:
+
+| Folder | Contents |
+|---|---|
+| `bright_leonard/20261209-145048_…` | **Main labeled session** with the camera set up correctly (2 min, 3,158 labeled frames, distraction classes only) |
+| `bright_leonard/20261209-144809_…`, `bright_leonard/20261208-150208_…` | Unlabeled sessions (speed and alert counts only) |
+| `setup_test/` | First test with the camera placed differently; the model predicted "reaching behind" for almost every frame. Kept for the record, not a result. |
 
 ## Gotchas
 

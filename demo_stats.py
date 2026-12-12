@@ -5,7 +5,7 @@ summary.json: settings and these statistics) and prints the statistics when it s
 Run this script to print them again, or to pool sessions that used the same model and settings:
 
     python demo_stats.py                                    # every session in demo_logs/
-    python demo_stats.py demo_logs/20261208-141500_resnet18_aug_driver_f0_s0
+    python demo_stats.py demo_logs/bright_leonard/20261209-145048_resnet18_aug_driver_f2_s0
 
 Always reported: frames, duration, FPS, model time per frame, alerts per minute, the share of
 time spent alerting, and how often each class was predicted.
